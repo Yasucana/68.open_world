@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WanderQuest: Open-World Exploration</title>
+    <style>
+        body { margin: 0; display: flex; flex-direction: column; align-items: center; background: #222; color: #fff; font-family: Arial, sans-serif; }
+        canvas { border: 2px solid #fff; background: #000; }
+        #ui { margin-top: 10px; text-align: center; }
+        #quests { list-style: none; padding: 0; }
+        #quests li { margin: 5px 0; }
+        button { padding: 10px; background: #444; color: #fff; border: 1px solid #fff; cursor: pointer; }
+        button:hover { background: #666; }
+        #instructions { font-size: 14px; color: #ccc; }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="600" height="400"></canvas>
+    <div id="ui">
+        <h2>Score: <span id="score">0</span></h2>
+        <h3>Quests:</h3>
+        <ul id="quests"></ul>
+        <p id="instructions">Use arrow keys or WASD to move. Explore the world!</p>
+        <button id="restart">Restart</button>
+    </div>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const TILE_SIZE = 20;
+            const WORLD_SIZE = 50;
+            const VIEW_TILES_X = canvas.width / TILE_SIZE;
+            const VIEW_TILES_Y = canvas.height / TILE_SIZE;
+
+            let world = [];
+            let player = { x: Math.floor(WORLD_SIZE / 2), y: Math.floor(WORLD_SIZE / 2), score: 0 };
+            let visited = new Set();
+            let quests = [];
+            let questItems = [];
+            let seed = Math.random();
+
+            const TILE_COLORS = ['#228B22', '#006400', '#1E90FF', '#A9A9A9']; // Grass, Forest, Water, Mountain
+            const TILE_SYMBOLS = ['.', 'T', '~', '^'];
+
+            function generateWorld() {
+                world = [];
+                for (let y = 0; y < WORLD_SIZE; y++) {
+                    let row = [];
+                    for (let x = 0; x < WORLD_SIZE; x++) {
+                        let noise = (Math.sin(x * 0.1 + seed) + Math.cos(y * 0.1 + seed) + 2) / 4;
+                        if (noise < 0.3) row.push(2); // Water
+                        else if (noise < 0.5) row.push(3); // Mountain
+                        else if (noise < 0.7) row.push(1); // Forest
+                        else row.push(0); // Grass
+                    }
+                    world.push(row);
+                }
+                visited.clear();
+                visitTile(player.x, player.y);
+            }
+
+            function generateQuests() {
+                quests = [
+                    { desc: 'Find the Ancient Tree', type: 'visit', target: 1, count: 1, completed: false },
+                    { desc: 'Collect 3 Gems (on grass)', type: 'collect', target: 0, count: 3, completed: false },
+                    { desc: 'Climb a Mountain Peak', type: 'visit', target: 3, count: 1, completed: false }
+                ];
+                questItems = [];
+                for (let q of quests) {
+                    if (q.type === 'collect') {
+                        let placed = 0;
+                        while (placed < q.count) {
+                            let rx = Math.floor(Math.random() * WORLD_SIZE);
+                            let ry = Math.floor(Math.random() * WORLD_SIZE);
+                            if (world[ry][rx] === q.target) {
+                                questItems.push({ x: rx, y: ry, type: 'gem' });
+                                placed++;
+                            }
+                        }
+                    }
+                }
+                updateQuestsUI();
+            }
+
+            function visitTile(x, y) {
+                visited.add(`${x},${y}`);
+            }
+
+            function drawWorld() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                let offsetX = player.x - Math.floor(VIEW_TILES_X / 2);
+                let offsetY = player.y - Math.floor(VIEW_TILES_Y / 2);
+                offsetX = Math.max(0, Math.min(offsetX, WORLD_SIZE - VIEW_TILES_X));
+                offsetY = Math.max(0, Math.min(offsetY, WORLD_SIZE - VIEW_TILES_Y));
+
+                for (let y = 0; y < VIEW_TILES_Y; y++) {
+                    for (let x = 0; x < VIEW_TILES_X; x++) {
+                        let wx = offsetX + x;
+                        let wy = offsetY + y;
+                        if (wx < 0 || wy < 0 || wx >= WORLD_SIZE || wy >= WORLD_SIZE) continue;
+
+                        let tile = world[wy][wx];
+                        let key = `${wx},${wy}`;
+                        if (!visited.has(key)) {
+                            ctx.fillStyle = '#333';
+                            ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                        } else {
+                            ctx.fillStyle = TILE_COLORS[tile];
+                            ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                            ctx.fillStyle = '#fff';
+                            ctx.font = '12px Arial';
+                            ctx.fillText(TILE_SYMBOLS[tile], x * TILE_SIZE + 5, y * TILE_SIZE + 15);
+
+                            questItems.forEach(item => {
+                                if (item.x === wx && item.y === wy) {
+                                    ctx.fillStyle = '#FFD700';
+                                    ctx.fillText('*', x * TILE_SIZE + 5, y * TILE_SIZE + 15);
+                                }
+                            });
+                        }
+                    }
+                }
+
+                let px = (player.x - offsetX) * TILE_SIZE;
+                let py = (player.y - offsetY) * TILE_SIZE;
+                ctx.fillStyle = '#FF0000';
+                ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+                ctx.fillStyle = '#fff';
+                ctx.fillText('@', px + 5, py + 15);
+            }
+
+            function movePlayer(dx, dy) {
+                let nx = player.x + dx;
+                let ny = player.y + dy;
+                if (nx < 0 || ny < 0 || nx >= WORLD_SIZE || ny >= WORLD_SIZE) return;
+                let tile = world[ny][nx];
+                if (tile === 2) return; // Only water blocked
+
+                player.x = nx;
+                player.y = ny;
+                visitTile(nx, ny);
+                checkQuests(nx, ny);
+                drawWorld();
+            }
+
+            function checkQuests(x, y) {
+                let tile = world[y][x];
+
+                quests.forEach(q => {
+                    if (!q.completed && q.type === 'visit' && tile === q.target) {
+                        q.completed = true;
+                        player.score += 10;
+                        updateScore();
+                        updateQuestsUI();
+                    }
+                });
+
+                questItems = questItems.filter(item => {
+                    if (item.x === x && item.y === y) {
+                        player.score += 5;
+                        updateScore();
+                        quests.forEach(q => {
+                            if (!q.completed && q.type === 'collect' && world[y][x] === q.target) {
+                                q.count--;
+                                if (q.count <= 0) {
+                                    q.completed = true;
+                                    player.score += 20;
+                                    updateScore();
+                                }
+                            }
+                        });
+                        updateQuestsUI();
+                        return false;
+                    }
+                    return true;
+                });
+
+                if (quests.every(q => q.completed)) {
+                    alert('Congratulations! All quests completed. Final Score: ' + player.score);
+                }
+            }
+
+            function updateScore() {
+                document.getElementById('score').textContent = player.score;
+            }
+
+            function updateQuestsUI() {
+                const questsList = document.getElementById('quests');
+                questsList.innerHTML = '';
+                quests.forEach(q => {
+                    let li = document.createElement('li');
+                    li.textContent = q.desc + (q.type === 'collect' ? ` (${q.count} left)` : '') + (q.completed ? ' - Completed!' : '');
+                    li.style.color = q.completed ? '#00ff00' : '#fff';
+                    questsList.appendChild(li);
+                });
+            }
+
+            function init() {
+                seed = Math.random();
+                generateWorld();
+                generateQuests();
+                player.score = 0;
+                updateScore();
+                drawWorld();
+            }
+
+            document.addEventListener('keydown', e => {
+                switch (e.key) {
+                    case 'ArrowUp': case 'w': movePlayer(0, -1); break;
+                    case 'ArrowDown': case 's': movePlayer(0, 1); break;
+                    case 'ArrowLeft': case 'a': movePlayer(-1, 0); break;
+                    case 'ArrowRight': case 'd': movePlayer(1, 0); break;
+                    case ' ': break;
+                }
+            });
+
+            document.getElementById('restart').addEventListener('click', init);
+
+            init();
+        });
+    </script>
+</body>
+</html>
